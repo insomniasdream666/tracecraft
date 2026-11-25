@@ -22,6 +22,7 @@ pub struct AppState {
     pub db: std::sync::Mutex<Connection>,
     pub app_handle: RwLock<Option<AppHandle>>,
     pub routing_cancelled: AtomicBool,
+    pub library_cancelled: AtomicBool,
 }
 
 use crate::ai::AIEngine;
@@ -39,6 +40,7 @@ impl AppState {
             db: std::sync::Mutex::new(db),
             app_handle: RwLock::new(None),
             routing_cancelled: AtomicBool::new(false),
+            library_cancelled: AtomicBool::new(false),
         }
     }
 }

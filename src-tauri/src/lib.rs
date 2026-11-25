@@ -135,6 +135,8 @@ pub fn run() {
             commands::project::simulate_schematic,
             commands::pcb::export_step,
             commands::library_download::download_kicad_libraries,
+            commands::library_download::list_kicad_libraries,
+            commands::library_download::cancel_kicad_download,
         ])
         .setup(|app| {
             let handle = app.handle();

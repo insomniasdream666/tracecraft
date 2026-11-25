@@ -73,12 +73,15 @@ fn parse_one(chars: &[char], pos: &mut usize) -> Result<Sexpr, String> {
         }
         Ok(Sexpr::Str(s))
     } else if chars[*pos] == '-' || chars[*pos].is_ascii_digit() {
-        let mut s = String::new();
-        while *pos < chars.len() && (chars[*pos] == '-' || chars[*pos] == '.' || chars[*pos].is_ascii_digit()) {
-            s.push(chars[*pos]); *pos += 1;
+        // Read the whole bare token first, so names such as 1N4148 stay strings.
+        let start = *pos;
+        while *pos < chars.len() && !chars[*pos].is_whitespace() && chars[*pos] != ')' && chars[*pos] != '(' {
+            *pos += 1;
         }
-        if s.contains('.') { Ok(Sexpr::Float(s.parse().map_err(|e| format!("float: {}", e))?)) }
-        else { Ok(Sexpr::Int(s.parse().map_err(|e| format!("int: {}", e))?)) }
+        let tok: String = chars[start..*pos].iter().collect();
+        if let Ok(n) = tok.parse::<i64>() { Ok(Sexpr::Int(n)) }
+        else if let Ok(f) = tok.parse::<f64>() { Ok(Sexpr::Float(f)) }
+        else { Ok(Sexpr::Str(tok)) }
     } else {
         let mut s = String::new();
         while *pos < chars.len() && !chars[*pos].is_whitespace() && chars[*pos] != ')' && chars[*pos] != '(' {
@@ -169,6 +172,23 @@ pub fn find_attr_float(expr: &Sexpr, tag: &str) -> Option<f64> {
                 _ => None,
             })
         }
+        _ => None,
+    }
+}
+
+/// Value of a direct child such as `(name "A" ...)` or `(extends "R")`.
+pub fn child_str(expr: &Sexpr, tag: &str) -> Option<String> {
+    match expr {
+        Sexpr::List(items) => items.iter().find_map(|i| match i {
+            Sexpr::List(inner) if inner.first().map(|s| matches!(s, Sexpr::Str(t) if t == tag)).unwrap_or(false) => {
+                inner.get(1).and_then(|s| match s {
+                    Sexpr::Str(v) => Some(v.clone()),
+                    Sexpr::Int(n) => Some(n.to_string()),
+                    _ => None,
+                })
+            }
+            _ => None,
+        }),
         _ => None,
     }
 }
@@ -485,5 +505,25 @@ mod tests {
         let f = get_float(&parsed[0], 2);
         assert!(f.is_some());
         assert!((f.unwrap() - 3.14).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod bare_token_tests {
+    use super::*;
+
+    #[test]
+    fn bare_symbol_name_starting_with_digit_stays_a_string() {
+        let parsed = parse_sexpr("(symbol 1N4148 (pin passive line))").unwrap();
+        let sym = &parsed[0];
+        assert_eq!(get_str(sym, 1), Some("1N4148"));
+    }
+
+    #[test]
+    fn numbers_still_parse_as_numbers() {
+        let parsed = parse_sexpr("(at -2.54 3 0)").unwrap();
+        let at = &parsed[0];
+        assert!(matches!(at, Sexpr::List(items) if matches!(items[1], Sexpr::Float(f) if (f + 2.54).abs() < 1e-9)));
+        assert!(matches!(at, Sexpr::List(items) if matches!(items[2], Sexpr::Int(3))));
     }
 }

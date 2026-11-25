@@ -4,6 +4,10 @@ use crate::model::id::LayerId;
 pub use crate::model::id::ComponentId;
 use std::collections::HashMap;
 
+/// Parameter key that records which imported file a component came from.
+/// It is stored in its own column, so re-importing a file updates its rows.
+pub const SOURCE_KEY: &str = "source_key";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Component {
     pub id: ComponentId,
@@ -127,4 +131,12 @@ pub trait ComponentRepository: Send + Sync {
     async fn save(&self, component: &Component) -> Result<(), String>;
     async fn delete(&self, id: ComponentId) -> Result<(), String>;
     async fn get_categories(&self) -> Result<Vec<Category>, String>;
+
+    /// Saves many components. Implementations may write them in one transaction.
+    async fn save_many(&self, components: &[Component]) -> Result<usize, String> {
+        for component in components {
+            self.save(component).await?;
+        }
+        Ok(components.len())
+    }
 }

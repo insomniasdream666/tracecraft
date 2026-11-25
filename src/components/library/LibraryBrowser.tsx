@@ -2,21 +2,14 @@ import React, { useEffect, useState, useCallback, useRef } from "react";
 import { Search, Upload, Download, X, Folder, Edit3, Plus } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { useLibraryStore } from "../../stores/libraryStore";
 import { ComponentDetail } from "./ComponentDetail";
+import { KicadLibraryPicker } from "./KicadLibraryPicker";
 import { CategoryTree } from "./CategoryTree";
 import { SymbolEditor } from "./SymbolEditor";
 import { FootprintEditor } from "./FootprintEditor";
 import { Component, SymbolDef, FootprintDef } from "../../types/library";
 import toast from "react-hot-toast";
-
-interface DownloadProgress {
-  phase: string;
-  current: number;
-  total: number;
-  message: string;
-}
 
 function LoadingSkeleton() {
   return (
@@ -40,8 +33,7 @@ export function LibraryBrowser() {
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const listRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const [downloadProgress, setDownloadProgress] = useState<DownloadProgress | null>(null);
-  const [downloading, setDownloading] = useState(false);
+  const [showKicadPicker, setShowKicadPicker] = useState(false);
   const [showNewComponent, setShowNewComponent] = useState(false);
   const [newCompName, setNewCompName] = useState("");
   const [newCompCat, setNewCompCat] = useState("");
@@ -50,37 +42,6 @@ export function LibraryBrowser() {
     loadCategories();
     search("");
   }, []);
-
-  useEffect(() => {
-    const unlisten = listen<DownloadProgress>("kicad-download-progress", (e) => {
-      setDownloadProgress(e.payload);
-      if (e.payload.phase === "done") {
-        setDownloading(false);
-        toast.success(e.payload.message);
-        search(searchText);
-      } else if (e.payload.phase === "cancelled") {
-        setDownloading(false);
-        toast.error("Download cancelled");
-      }
-    });
-    return () => { unlisten.then((fn) => fn()); };
-  }, [search, searchText]);
-
-  const handleDownloadLibraries = async () => {
-    setDownloading(true);
-    setDownloadProgress({ phase: "start", current: 0, total: 1, message: "Starting download..." });
-    try {
-      const result = await invoke<string>("download_kicad_libraries");
-      toast.success(result);
-      setDownloading(false);
-      setDownloadProgress(null);
-      search(searchText);
-    } catch (e) {
-      toast.error(String(e));
-      setDownloading(false);
-      setDownloadProgress(null);
-    }
-  };
 
   useEffect(() => {
     itemRefs.current = itemRefs.current.slice(0, results.length);
@@ -315,25 +276,18 @@ export function LibraryBrowser() {
             New Component
           </button>
           <button
-            onClick={handleDownloadLibraries}
-            disabled={downloading}
-            className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 bg-bg-elevated text-text-primary text-xs rounded border border-border hover:bg-bg-surface disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            onClick={() => setShowKicadPicker(true)}
+            className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 bg-bg-elevated text-text-primary text-xs rounded border border-border hover:bg-bg-surface transition-colors"
           >
             <Download size={14} />
-            {downloading ? "Downloading..." : "Download KiCad Libs"}
+            Download KiCad Libs
           </button>
-          {downloading && downloadProgress && (
-            <div className="space-y-1">
-              <div className="h-1.5 bg-bg-deep rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-copper rounded-full transition-all duration-300"
-                  style={{ width: `${downloadProgress.total > 0 ? (downloadProgress.current / downloadProgress.total) * 100 : 0}%` }}
-                />
-              </div>
-              <p className="text-[10px] text-text-muted text-center truncate">{downloadProgress.message}</p>
-            </div>
-          )}
         </div>
+        <KicadLibraryPicker
+          open={showKicadPicker}
+          onClose={() => setShowKicadPicker(false)}
+          onImported={() => search(searchText)}
+        />
         <div className="flex-1 overflow-y-auto p-2" ref={listRef} tabIndex={0} onKeyDown={handleKeyDown}>
           {error && (
             <div className="mx-3 mb-2 px-2 py-1 text-xs bg-red-900/80 text-red-200 rounded border border-red-700 flex items-center gap-2">

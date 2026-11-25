@@ -52,6 +52,8 @@ const MIGRATIONS: &[&str] = &[
         VALUES (new.rowid, new.name, new.description, new.manufacturer, new.category);
     END;",
     "INSERT INTO categories (id, name) VALUES ('rf', 'RF') ON CONFLICT(name) DO NOTHING;",
+    "ALTER TABLE components ADD COLUMN source_key TEXT;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_components_source_key ON components(source_key);",
 ];
 
 pub fn run_migrations(conn: &Connection) -> Result<(), String> {
