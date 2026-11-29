@@ -138,9 +138,16 @@ pub fn export_kicad_pcb(state: State<AppState>, path: String) -> Result<(), Stri
 }
 
 #[tauri::command]
-pub fn export_gerber(state: State<AppState>, path: String) -> Result<(), String> {
+pub async fn export_gerber(state: State<'_, AppState>, path: String) -> Result<(), String> {
     let board = state.board.read().clone();
-    crate::io::gerber::export_gerber(&board, &path)?;
+    let mut defs = std::collections::HashMap::new();
+    for (_, fp) in board.footprints.iter() {
+        if defs.contains_key(&fp.component_id) { continue; }
+        if let Some(component) = state.library.get_by_id(fp.component_id).await? {
+            defs.insert(fp.component_id, component.footprint);
+        }
+    }
+    crate::io::gerber::export_gerber(&board, &defs, &path)?;
     Ok(())
 }
 

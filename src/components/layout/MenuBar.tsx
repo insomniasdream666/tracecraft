@@ -116,8 +116,8 @@ export function MenuBar() {
         {
           label: "Export Gerber",
           onClick: async () => {
-            const path = await saveDialog({ filters: [{ name: "Gerber", extensions: ["gbr"] }] });
-            if (path) { await exportGerber(path); toast.success("Gerber exported"); setActiveMenu(null); }
+            const path = await saveDialog({ defaultPath: "board-gerber.zip", filters: [{ name: "Gerber package", extensions: ["zip"] }] });
+            if (path) { await exportGerber(path); toast.success("Gerber package exported"); setActiveMenu(null); }
           },
           disabled: !current,
         },
