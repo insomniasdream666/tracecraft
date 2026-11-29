@@ -9,15 +9,12 @@
 use std::collections::HashMap;
 use std::io::Write;
 
+use crate::engine::pads::{board_pads, BoardPad, BOT_CU, TOP_CU};
 use crate::model::geometry::Point;
-use crate::model::id::{ComponentId, LayerId};
-use crate::model::library::{FootprintDef, PadDef, PadShape};
-use crate::model::pcb::{FootprintInstance, PcbBoard};
+use crate::model::id::ComponentId;
+use crate::model::library::{FootprintDef, PadShape};
+use crate::model::pcb::PcbBoard;
 
-const TOP_CU: LayerId = LayerId(1);
-const BOT_CU: LayerId = LayerId(2);
-const TOP_MASK: LayerId = LayerId(10);
-const BOT_MASK: LayerId = LayerId(11);
 /// Solder mask opening grows each pad by this much on every side (mm).
 const MASK_EXPANSION: f64 = 0.05;
 /// Width of the board-edge outline stroke (mm).
@@ -119,7 +116,7 @@ pub fn build_gerber_package(
     board: &PcbBoard,
     defs: &HashMap<ComponentId, FootprintDef>,
 ) -> Vec<(String, String)> {
-    let pads = collect_pads(board, defs);
+    let pads = board_pads(board, defs);
 
     let mut top = GerberFile::default();
     let mut bot = GerberFile::default();
@@ -153,11 +150,11 @@ pub fn build_gerber_package(
     for pad in &pads {
         for layer in &pad.copper {
             let file = if *layer == TOP_CU { &mut top } else { &mut bot };
-            file.flash(pad.at, pad.shape);
+            file.flash(pad.at, flash_shape(pad));
         }
         for layer in &pad.copper {
             let mask = if *layer == TOP_CU { &mut top_mask } else { &mut bot_mask };
-            mask.flash(pad.at, grow(pad.shape, 2.0 * MASK_EXPANSION));
+            mask.flash(pad.at, grow(flash_shape(pad), 2.0 * MASK_EXPANSION));
         }
         if let Some(d) = pad.drill {
             holes.push((d, pad.at));
@@ -198,55 +195,19 @@ pub fn export_gerber(
     Ok(())
 }
 
-/// A pad placed on the board: world position, flashed shape, copper layers and drill.
-struct PlacedPad {
-    at: Point,
-    shape: Shape,
-    copper: Vec<LayerId>,
-    drill: Option<f64>,
-}
-
-fn collect_pads(board: &PcbBoard, defs: &HashMap<ComponentId, FootprintDef>) -> Vec<PlacedPad> {
-    let mut out = Vec::new();
-    for (_, fp) in board.footprints.iter() {
-        let Some(def) = defs.get(&fp.component_id) else { continue };
-        for pad in &def.pads {
-            out.push(place_pad(fp, pad));
-        }
-    }
-    out
-}
-
-fn place_pad(fp: &FootprintInstance, pad: &PadDef) -> PlacedPad {
-    // Pad coordinates are relative to the footprint origin: mirror, rotate, then translate.
-    let mut local = pad.position;
-    if fp.mirrored {
-        local.x = -local.x;
-    }
-    let rotated = local.rotate(&Point::new(0.0, 0.0), fp.rotation.0);
-    let at = Point::new(fp.position.x + rotated.x, fp.position.y + rotated.y);
-
-    // Quarter-turn rotations swap width and height.
-    let quarter_turns = (fp.rotation.0 / 90.0).round() as i64;
-    let (mut w, mut h) = (pad.size.width, pad.size.height);
+/// Aperture for a pad. Quarter-turn rotations swap width and height, which is
+/// exact for the axis-aligned apertures Gerber uses here.
+fn flash_shape(pad: &BoardPad) -> Shape {
+    let quarter_turns = (pad.angle_deg / 90.0).round() as i64;
+    let (mut w, mut h) = (pad.width, pad.height);
     if quarter_turns.rem_euclid(2) == 1 {
         std::mem::swap(&mut w, &mut h);
     }
-    let shape = match pad.shape {
+    match pad.shape {
         PadShape::Round if (w - h).abs() < 1e-9 => Shape::Circle(w),
         PadShape::Round | PadShape::Oval => Shape::Obround(w, h),
         PadShape::Rect | PadShape::RoundRect | PadShape::Custom => Shape::Rect(w, h),
-    };
-
-    let copper = if pad.drill.is_some() {
-        vec![TOP_CU, BOT_CU]
-    } else {
-        // A surface pad sits on the side named by its layer; mirroring flips it.
-        let on_bottom = (pad.layer == BOT_CU) != fp.mirrored;
-        vec![if on_bottom { BOT_CU } else { TOP_CU }]
-    };
-
-    PlacedPad { at, shape, copper, drill: pad.drill }
+    }
 }
 
 fn grow(shape: Shape, by: f64) -> Shape {
@@ -298,7 +259,8 @@ fn mm(v: f64) -> String {
 mod tests {
     use super::*;
     use crate::model::geometry::{Rotation, Size};
-    use crate::model::pcb::{BoardOutline, Trace, Via, Zone};
+    use crate::model::library::PadDef;
+    use crate::model::pcb::{BoardOutline, FootprintInstance, Trace, Via, Zone};
 
     fn file<'a>(pkg: &'a [(String, String)], name: &str) -> &'a str {
         &pkg.iter().find(|(n, _)| n == name).expect(name).1

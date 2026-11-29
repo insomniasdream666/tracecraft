@@ -1,5 +1,6 @@
 pub mod autorouter;
 pub mod drc;
+pub mod pads;
 pub mod erc;
 pub mod fanout;
 pub mod netlist;

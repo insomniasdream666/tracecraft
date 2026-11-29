@@ -152,7 +152,24 @@ fn test_pcb_get_ratsnest() {
             ],
         }],
     };
-    let lines = tracecraft_lib::engine::ratsnest::compute_ratsnest(&board);
+    // Ratsnest links placed pads, so give each footprint one pad on the GND net.
+    let gnd = tracecraft_lib::model::id::NetId(1);
+    let pad_at = |x: f64, y: f64| tracecraft_lib::engine::pads::BoardPad {
+        footprint: 0,
+        refdes: String::new(),
+        pin: "1".into(),
+        at: point(x, y),
+        shape: tracecraft_lib::model::library::PadShape::Round,
+        width: 1.0,
+        height: 1.0,
+        angle_deg: 0.0,
+        copper: vec![tracecraft_lib::engine::pads::TOP_CU],
+        drill: None,
+        net: Some(gnd),
+        outline: tracecraft_lib::engine::pads::Copper::Circle { center: point(x, y), radius: 0.5 },
+    };
+    let pads = vec![pad_at(0.0, 0.0), pad_at(100.0, 100.0)];
+    let lines = tracecraft_lib::engine::ratsnest::compute_ratsnest(&board, &pads);
     assert!(!lines.is_empty());
     let gnd_lines: Vec<_> = lines.iter().filter(|l| l.net_id == Some(tracecraft_lib::model::id::NetId(1))).collect();
     assert!(!gnd_lines.is_empty());
@@ -595,7 +612,7 @@ fn test_project_summary_fields() {
 #[test]
 fn test_drc_no_violations_on_empty_board() {
     let board = tracecraft_lib::model::pcb::PcbBoard::default();
-    let violations = tracecraft_lib::engine::drc::run_drc_checks(&board);
+    let violations = tracecraft_lib::engine::drc::run_drc_checks(&board, &[]);
     assert!(violations.is_empty());
 }
 
@@ -609,7 +626,7 @@ fn test_drc_trace_width_violation() {
         width: 0.01,
         points: vec![point(0.0, 0.0), point(10.0, 0.0)],
     });
-    let violations = tracecraft_lib::engine::drc::run_drc_checks(&board);
+    let violations = tracecraft_lib::engine::drc::run_drc_checks(&board, &[]);
     assert!(violations.iter().any(|v| v.rule == tracecraft_lib::engine::drc::DRCRule::TraceWidth));
 }
 
@@ -626,7 +643,7 @@ fn test_drc_trace_clearance_violation() {
         net_id: None, layer: tracecraft_lib::model::id::LayerId(1), width: 0.25,
         points: vec![point(0.0, 0.15), point(10.0, 0.15)],
     });
-    let violations = tracecraft_lib::engine::drc::run_drc_checks(&board);
+    let violations = tracecraft_lib::engine::drc::run_drc_checks(&board, &[]);
     assert!(violations.iter().any(|v| v.rule == tracecraft_lib::engine::drc::DRCRule::TraceClearance));
 }
 
@@ -641,7 +658,7 @@ fn test_drc_annular_ring_violation() {
         drill: 0.35,
         net_id: None,
     });
-    let violations = tracecraft_lib::engine::drc::run_drc_checks(&board);
+    let violations = tracecraft_lib::engine::drc::run_drc_checks(&board, &[]);
     assert!(violations.iter().any(|v| v.rule == tracecraft_lib::engine::drc::DRCRule::AnnularRing));
 }
 
@@ -656,7 +673,7 @@ fn test_drc_hole_size_violation() {
         drill: 0.1,
         net_id: None,
     });
-    let violations = tracecraft_lib::engine::drc::run_drc_checks(&board);
+    let violations = tracecraft_lib::engine::drc::run_drc_checks(&board, &[]);
     assert!(violations.iter().any(|v| v.rule == tracecraft_lib::engine::drc::DRCRule::HoleSize));
 }
 
@@ -831,10 +848,10 @@ fn test_edge_empty_board_operations() {
     );
     assert!(result.success);
     // DRC on empty board
-    let violations = tracecraft_lib::engine::drc::run_drc_checks(&board);
+    let violations = tracecraft_lib::engine::drc::run_drc_checks(&board, &[]);
     assert!(violations.is_empty());
     // Ratsnest on empty board
-    let lines = tracecraft_lib::engine::ratsnest::compute_ratsnest(&board);
+    let lines = tracecraft_lib::engine::ratsnest::compute_ratsnest(&board, &[]);
     assert!(lines.is_empty());
 }
 
@@ -889,7 +906,7 @@ fn test_edge_overlapping_traces() {
     assert!(board.traces.get(id1).is_some());
     assert!(board.traces.get(id2).is_some());
     assert_eq!(board.traces.len(), 2);
-    let violations = tracecraft_lib::engine::drc::run_drc_checks(&board);
+    let violations = tracecraft_lib::engine::drc::run_drc_checks(&board, &[]);
     assert!(violations.iter().any(|v| v.rule == tracecraft_lib::engine::drc::DRCRule::TraceClearance));
 }
 
@@ -922,7 +939,7 @@ fn test_edge_net_zero_connections() {
         }],
     };
     // Ratsnest skips nets with < 2 positions
-    let lines = tracecraft_lib::engine::ratsnest::compute_ratsnest(&board);
+    let lines = tracecraft_lib::engine::ratsnest::compute_ratsnest(&board, &[]);
     assert!(lines.is_empty());
     // Autorouter skips nets with < 2 connection positions
     let cfg = tracecraft_lib::engine::autorouter::RouterConfig::default();
@@ -959,7 +976,7 @@ fn test_edge_nan_inf_coordinates() {
         points: vec![point(f64::NAN, 0.0), point(10.0, 0.0)],
     });
     // Should not crash
-    let _violations = tracecraft_lib::engine::drc::run_drc_checks(&board);
+    let _violations = tracecraft_lib::engine::drc::run_drc_checks(&board, &[]);
     // Clear and test with Inf
     board.traces.clear();
     board.traces.insert(tracecraft_lib::model::pcb::Trace {
@@ -970,7 +987,7 @@ fn test_edge_nan_inf_coordinates() {
         attenuation_db_per_m: 0.0,
     });
     // Should not crash
-    let _violations = tracecraft_lib::engine::drc::run_drc_checks(&board);
+    let _violations = tracecraft_lib::engine::drc::run_drc_checks(&board, &[]);
 }
 
 #[test]

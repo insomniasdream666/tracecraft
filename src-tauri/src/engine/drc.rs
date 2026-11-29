@@ -1,3 +1,4 @@
+use crate::engine::pads::{segments_min_distance, BoardPad};
 use crate::model::pcb::*;
 use crate::model::geometry::*;
 use crate::model::id::*;
@@ -69,41 +70,15 @@ impl Default for DRCSettings {
     }
 }
 
-// ─── Geometry Helpers ──────────────────────────────────────────────────────
-
-fn segment_distance_squared(p1: &Point, p2: &Point, q: &Point) -> f64 {
-    let dx = p2.x - p1.x;
-    let dy = p2.y - p1.y;
-    let len2 = dx * dx + dy * dy;
-    if len2 == 0.0 {
-        return p1.distance(q).powi(2);
-    }
-    let t = ((q.x - p1.x) * dx + (q.y - p1.y) * dy) / len2;
-    let t = t.clamp(0.0, 1.0);
-    let proj = Point::new(p1.x + t * dx, p1.y + t * dy);
-    proj.distance(q).powi(2)
-}
-
-fn segments_min_distance(a1: &Point, a2: &Point, b1: &Point, b2: &Point) -> f64 {
-    let d1 = segment_distance_squared(a1, a2, b1).sqrt();
-    let d2 = segment_distance_squared(a1, a2, b2).sqrt();
-    let d3 = segment_distance_squared(b1, b2, a1).sqrt();
-    let d4 = segment_distance_squared(b1, b2, a2).sqrt();
-    d1.min(d2).min(d3).min(d4)
-}
-
-fn pad_position(fp: &FootprintInstance) -> Point {
-    fp.position
-}
-
-// Estimate pad bounding radius from footprint size
-fn pad_radius(_fp: &FootprintInstance) -> f64 {
-    5.0
+fn same_net(a: Option<NetId>, b: Option<NetId>) -> bool {
+    matches!((a, b), (Some(x), Some(y)) if x == y)
 }
 
 // ─── DRC Checks ────────────────────────────────────────────────────────────
 
-pub fn run_drc_checks(board: &PcbBoard) -> Vec<DRCViolation> {
+/// Runs the board checks. `pads` are the placed library pads (see `engine::pads`);
+/// pads and traces on the same net are connected and are not reported against each other.
+pub fn run_drc_checks(board: &PcbBoard, pads: &[BoardPad]) -> Vec<DRCViolation> {
     let mut violations = Vec::new();
     let rules = &board.design_rules;
 
@@ -171,30 +146,62 @@ pub fn run_drc_checks(board: &PcbBoard) -> Vec<DRCViolation> {
         }
     }
 
-    // 3. Trace-to-footprint pad clearance
+    // 3. Pad clearance: trace to pad, on each copper layer the pad occupies.
     for (trace_id, trace) in board.traces.iter() {
-        for (fp_id, fp) in board.footprints.iter() {
-            let pad_center = pad_position(fp);
-            let pad_r = pad_radius(fp);
+        for pad in pads.iter().filter(|p| p.copper_on(trace.layer)) {
+            if same_net(trace.net_id, pad.net) {
+                continue;
+            }
+            let clearance = trace
+                .points
+                .windows(2)
+                .map(|seg| pad.distance_to_segment(&seg[0], &seg[1]) - trace.width / 2.0)
+                .fold(f64::INFINITY, f64::min);
+            if clearance < rules.min_clearance {
+                violations.push(DRCViolation {
+                    severity: Severity::Error,
+                    rule: DRCRule::PadClearance,
+                    description: format!(
+                        "Pad {}-{} to trace clearance {:.3}mm below minimum {:.3}mm",
+                        pad.refdes, pad.pin, clearance, rules.min_clearance
+                    ),
+                    location: pad.at,
+                    layer: trace.layer,
+                    element_a: ElementRef { kind: ElementKind::Trace, id: trace_id },
+                    element_b: ElementRef { kind: ElementKind::Footprint, id: pad.footprint },
+                });
+            }
+        }
+    }
 
-            for seg in trace.points.windows(2) {
-                let d = segment_distance_squared(&seg[0], &seg[1], &pad_center).sqrt();
-                let clearance = d - trace.width / 2.0 - pad_r;
-
-                if clearance < rules.min_clearance {
-                    violations.push(DRCViolation {
-                        severity: Severity::Error,
-                        rule: DRCRule::PadClearance,
-                        description: format!(
-                            "Pad-trace clearance {:.3}mm below minimum {:.3}mm",
-                            clearance, rules.min_clearance
-                        ),
-                        location: pad_center,
-                        layer: trace.layer,
-                        element_a: ElementRef { kind: ElementKind::Trace, id: trace_id },
-                        element_b: ElementRef { kind: ElementKind::Footprint, id: fp_id },
-                    });
-                }
+    // 3b. Pad to pad clearance on shared copper layers.
+    for i in 0..pads.len() {
+        for j in (i + 1)..pads.len() {
+            let (a, b) = (&pads[i], &pads[j]);
+            // Same pin of the same footprint is one electrical pin, e.g. a split thermal pad.
+            if a.footprint == b.footprint && a.pin == b.pin {
+                continue;
+            }
+            if same_net(a.net, b.net) {
+                continue;
+            }
+            let Some(layer) = a.copper.iter().copied().find(|l| b.copper_on(*l)) else {
+                continue;
+            };
+            let clearance = a.distance_to(b);
+            if clearance < rules.min_clearance {
+                violations.push(DRCViolation {
+                    severity: Severity::Error,
+                    rule: DRCRule::PadClearance,
+                    description: format!(
+                        "Pad {}-{} to pad {}-{} clearance {:.3}mm below minimum {:.3}mm",
+                        a.refdes, a.pin, b.refdes, b.pin, clearance, rules.min_clearance
+                    ),
+                    location: Point::new((a.at.x + b.at.x) / 2.0, (a.at.y + b.at.y) / 2.0),
+                    layer,
+                    element_a: ElementRef { kind: ElementKind::Footprint, id: a.footprint },
+                    element_b: ElementRef { kind: ElementKind::Footprint, id: b.footprint },
+                });
             }
         }
     }
@@ -324,6 +331,7 @@ fn trace_center(trace: &Trace) -> Point {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::pads::segment_distance_squared;
     use crate::model::id::LayerId;
 
     fn make_board() -> PcbBoard {
@@ -333,7 +341,7 @@ mod tests {
     #[test]
     fn test_no_violations_on_empty_board() {
         let board = make_board();
-        let v = run_drc_checks(&board);
+        let v = run_drc_checks(&board, &[]);
         assert!(v.is_empty());
     }
 
@@ -347,7 +355,7 @@ mod tests {
             points: vec![Point::new(0.0, 0.0), Point::new(10.0, 0.0)],
             attenuation_db_per_m: 0.0,
         });
-        let v = run_drc_checks(&board);
+        let v = run_drc_checks(&board, &[]);
         assert!(v.iter().any(|v| v.rule == DRCRule::TraceWidth));
     }
 
@@ -364,7 +372,7 @@ mod tests {
             points: vec![Point::new(0.0, 0.15), Point::new(10.0, 0.15)],
             attenuation_db_per_m: 0.0,
         });
-        let v = run_drc_checks(&board);
+        let v = run_drc_checks(&board, &[]);
         assert!(v.iter().any(|v| v.rule == DRCRule::TraceClearance));
     }
 
@@ -377,7 +385,7 @@ mod tests {
             diameter: 0.4, drill: 0.35,
             net_id: None,
         });
-        let v = run_drc_checks(&board);
+        let v = run_drc_checks(&board, &[]);
         assert!(v.iter().any(|v| v.rule == DRCRule::AnnularRing));
     }
 
@@ -390,7 +398,7 @@ mod tests {
             diameter: 0.6, drill: 0.15,
             net_id: None,
         });
-        let v = run_drc_checks(&board);
+        let v = run_drc_checks(&board, &[]);
         assert!(v.iter().any(|v| v.rule == DRCRule::HoleSize));
     }
 
@@ -410,5 +418,90 @@ mod tests {
             &Point::new(0.0, 1.0), &Point::new(10.0, 1.0),
         );
         assert!((d - 1.0).abs() < 1e-6);
+    }
+
+    fn rect_pad(footprint: usize, at: Point, net: Option<NetId>) -> BoardPad {
+        use crate::engine::pads::{Copper, TOP_CU};
+        use crate::model::library::PadShape;
+        BoardPad {
+            footprint,
+            refdes: format!("U{}", footprint),
+            pin: "1".into(),
+            at,
+            shape: PadShape::Rect,
+            width: 1.0,
+            height: 1.0,
+            angle_deg: 0.0,
+            copper: vec![TOP_CU],
+            drill: None,
+            net,
+            outline: Copper::Polygon(vec![
+                Point::new(at.x - 0.5, at.y - 0.5),
+                Point::new(at.x + 0.5, at.y - 0.5),
+                Point::new(at.x + 0.5, at.y + 0.5),
+                Point::new(at.x - 0.5, at.y + 0.5),
+            ]),
+        }
+    }
+
+    fn trace_at_y(y: f64, net: Option<NetId>) -> Trace {
+        Trace {
+            net_id: net, layer: LayerId(1), width: 0.2,
+            points: vec![Point::new(-5.0, y), Point::new(5.0, y)],
+            attenuation_db_per_m: 0.0,
+        }
+    }
+
+    #[test]
+    fn trace_too_close_to_a_pad_of_another_net_is_flagged() {
+        let mut board = make_board();
+        // Pad top edge at y=0.5; trace centre at 0.7 with width 0.2 gives an edge
+        // at 0.6, so the gap is 0.1 mm, under the 0.15 mm minimum.
+        board.traces.insert(trace_at_y(0.7, Some(NetId(2))));
+        let pads = vec![rect_pad(0, Point::new(0.0, 0.0), Some(NetId(1)))];
+        let v = run_drc_checks(&board, &pads);
+        assert!(v.iter().any(|v| v.rule == DRCRule::PadClearance), "{v:?}");
+    }
+
+    #[test]
+    fn trace_on_the_pad_net_is_not_flagged() {
+        let mut board = make_board();
+        board.traces.insert(trace_at_y(0.7, Some(NetId(1))));
+        let pads = vec![rect_pad(0, Point::new(0.0, 0.0), Some(NetId(1)))];
+        let v = run_drc_checks(&board, &pads);
+        assert!(!v.iter().any(|v| v.rule == DRCRule::PadClearance), "{v:?}");
+    }
+
+    #[test]
+    fn pads_of_different_nets_too_close_are_flagged() {
+        let board = make_board();
+        // 1.0 mm pads 0.1 mm apart edge to edge.
+        let pads = vec![
+            rect_pad(0, Point::new(0.0, 0.0), Some(NetId(1))),
+            rect_pad(1, Point::new(1.1, 0.0), Some(NetId(2))),
+        ];
+        let v = run_drc_checks(&board, &pads);
+        assert!(v.iter().any(|v| v.rule == DRCRule::PadClearance), "{v:?}");
+    }
+
+    #[test]
+    fn pads_of_the_same_net_are_not_flagged() {
+        let board = make_board();
+        let pads = vec![
+            rect_pad(0, Point::new(0.0, 0.0), Some(NetId(1))),
+            rect_pad(1, Point::new(1.1, 0.0), Some(NetId(1))),
+        ];
+        let v = run_drc_checks(&board, &pads);
+        assert!(!v.iter().any(|v| v.rule == DRCRule::PadClearance), "{v:?}");
+    }
+
+    #[test]
+    fn pads_on_different_layers_do_not_interact() {
+        let board = make_board();
+        let mut bottom = rect_pad(1, Point::new(1.1, 0.0), Some(NetId(2)));
+        bottom.copper = vec![crate::engine::pads::BOT_CU];
+        let pads = vec![rect_pad(0, Point::new(0.0, 0.0), Some(NetId(1))), bottom];
+        let v = run_drc_checks(&board, &pads);
+        assert!(!v.iter().any(|v| v.rule == DRCRule::PadClearance), "{v:?}");
     }
 }

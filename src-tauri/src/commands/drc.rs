@@ -1,14 +1,17 @@
 use tauri::State;
 use crate::app_state::AppState;
 use crate::engine::drc;
+use crate::engine::pads::{board_pads, load_footprint_defs};
 
 #[tauri::command]
-pub fn run_drc(
-    state: State<AppState>,
+pub async fn run_drc(
+    state: State<'_, AppState>,
 ) -> Result<Vec<drc::DRCViolation>, String> {
-    let board = state.board.read();
-    let violations = drc::run_drc_checks(&board);
-    Ok(violations)
+    // Clone first: the board lock must not be held across the library await.
+    let board = state.board.read().clone();
+    let defs = load_footprint_defs(state.library.as_ref(), &board).await?;
+    let pads = board_pads(&board, &defs);
+    Ok(drc::run_drc_checks(&board, &pads))
 }
 
 #[tauri::command]

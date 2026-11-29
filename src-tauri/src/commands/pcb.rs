@@ -2,6 +2,7 @@ use tauri::State;
 use serde::Serialize;
 use crate::app_state::AppState;
 use crate::engine::netlist::extract_netlist_with_components;
+use crate::engine::pads::{board_pads, load_footprint_defs};
 use crate::engine::ratsnest::{compute_ratsnest, RatsnestLine};
 use crate::model::id::*;
 use crate::model::geometry::*;
@@ -650,10 +651,12 @@ pub fn sync_pcb_to_schematic(state: State<AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn get_ratsnest(state: State<AppState>) -> Result<Vec<RatsnestLine>, String> {
-    let board = state.board.read();
-    let lines = compute_ratsnest(&board);
-    Ok(lines)
+pub async fn get_ratsnest(state: State<'_, AppState>) -> Result<Vec<RatsnestLine>, String> {
+    // Clone first: the board lock must not be held across the library await.
+    let board = state.board.read().clone();
+    let defs = load_footprint_defs(state.library.as_ref(), &board).await?;
+    let pads = board_pads(&board, &defs);
+    Ok(compute_ratsnest(&board, &pads))
 }
 
 #[tauri::command]
