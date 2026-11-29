@@ -100,6 +100,10 @@ export async function setupTauriMock(page: Page) {
           return null;
         case 'get_components_model_3d':
           return {};
+        case 'search_components':
+          return [];
+        case 'get_categories':
+          return [];
         default:
           return null;
       }

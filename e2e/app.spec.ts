@@ -1,48 +1,49 @@
 import { test, expect } from '@playwright/test';
 import { setupTauriMock } from './tauri-mock';
+import { openProject, modeButton } from './helpers';
+import { APP_NAME, APP_VERSION } from '../src/lib/constants';
 
 test.describe('App shell', () => {
   test.beforeEach(async ({ page }) => {
     await setupTauriMock(page);
     await page.goto('/');
+    await openProject(page);
   });
 
   test('app loads and shows the toolbar', async ({ page }) => {
-    await expect(page.locator('text=File')).toBeVisible();
-    await expect(page.locator('text=Schematic')).toBeVisible();
-    await expect(page.locator('text=PCB')).toBeVisible();
-    await expect(page.locator('text=3D').first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'File' })).toBeVisible();
+    await expect(modeButton(page, 'Schematic')).toBeVisible();
+    await expect(modeButton(page, 'PCB')).toBeVisible();
+    await expect(modeButton(page, '3D')).toBeVisible();
   });
 
   test('app shell renders sidebar and status bar', async ({ page }) => {
-    await expect(page.locator('text=Library')).toBeVisible();
-    await expect(page.locator('text=Layers')).toBeVisible();
-    await expect(page.locator('text=AI')).toBeVisible();
-    await expect(page.locator('text=Properties')).toBeVisible();
-
-    await expect(page.locator('text=TraceCraft')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Library', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Layers', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'AI', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Properties', exact: true })).toBeVisible();
   });
 
   test('window title is TraceCraft', async ({ page }) => {
-    await expect(page).toHaveTitle('TraceCraft');
+    await expect(page).toHaveTitle(APP_NAME);
   });
 
   test('status bar displays app name and version', async ({ page }) => {
-    await expect(page.locator('text=TraceCraft v0.1.0')).toBeVisible();
+    await expect(page.getByText(`${APP_NAME} v${APP_VERSION}`)).toBeVisible();
   });
 
   test('status bar shows current mode label', async ({ page }) => {
-    await expect(page.locator('text=Schematic')).toBeVisible();
+    await expect(page.locator('div.text-xs', { hasText: 'Schematic' }).last()).toBeVisible();
   });
 
   test('sidebar toggle collapses and expands sidebar', async ({ page }) => {
-    const collapseButton = page.locator('button').filter({ has: page.locator('.lucide-panel-right-close') });
-    if (await collapseButton.isVisible()) {
-      await collapseButton.click();
-    }
+    const collapse = page.getByTitle('Close sidebar');
+    await expect(collapse).toBeVisible();
+    await collapse.click();
 
-    const expandButton = page.locator('button').filter({ has: page.locator('.lucide-panel-right-close') });
-    await expect(expandButton).toBeVisible();
+    await expect(page.getByTitle('Open sidebar')).toBeVisible();
+    await page.getByTitle('Open sidebar').click();
+    await expect(page.getByTitle('Close sidebar')).toBeVisible();
   });
 
   test('canvas area is present', async ({ page }) => {

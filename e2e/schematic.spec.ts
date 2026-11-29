@@ -1,10 +1,16 @@
 import { test, expect } from '@playwright/test';
 import { setupTauriMock } from './tauri-mock';
+import { openProject, modeButton } from './helpers';
+
+// Toolbar buttons are icon-only; their titles include the shortcut, e.g. "Select (S)".
+const tool = (page: import('@playwright/test').Page, title: RegExp) =>
+  page.getByTitle(title);
 
 test.describe('Schematic editor', () => {
   test.beforeEach(async ({ page }) => {
     await setupTauriMock(page);
     await page.goto('/');
+    await openProject(page);
   });
 
   test('schematic canvas is visible by default', async ({ page }) => {
@@ -13,48 +19,45 @@ test.describe('Schematic editor', () => {
   });
 
   test('schematic mode indicator is active', async ({ page }) => {
-    const schematicBtn = page.locator('button').filter({ hasText: 'Schematic' });
-    await expect(schematicBtn).toBeVisible();
+    await expect(modeButton(page, 'Schematic')).toHaveClass(/bg-copper/);
   });
 
   test('schematic tools are rendered in toolbar', async ({ page }) => {
-    await expect(page.locator('button').filter({ hasText: 'Select' })).toBeVisible();
-    await expect(page.locator('button').filter({ hasText: 'Wire' })).toBeVisible();
-    await expect(page.locator('button').filter({ hasText: 'Component' })).toBeVisible();
-    await expect(page.locator('button').filter({ hasText: 'Net Label' })).toBeVisible();
-    await expect(page.locator('button').filter({ hasText: 'Junction' })).toBeVisible();
+    await expect(tool(page, /^Select \(/)).toBeVisible();
+    await expect(tool(page, /^Wire \(/)).toBeVisible();
+    await expect(tool(page, /^Component \(/)).toBeVisible();
+    await expect(tool(page, /^Net Label \(/)).toBeVisible();
+    await expect(tool(page, /^Junction \(/)).toBeVisible();
   });
 
   test('Run ERC button is available', async ({ page }) => {
-    await expect(page.locator('button:has-text("Run ERC")')).toBeVisible();
+    await expect(tool(page, /^Run ERC/)).toBeVisible();
+  });
+
+  test('annotate button is available', async ({ page }) => {
+    await expect(tool(page, /^Annotate/)).toBeVisible();
   });
 
   test('select tool is active by default', async ({ page }) => {
-    const annotationBtn = page.locator('button').filter({ hasText: 'Annotate' });
-    await expect(annotationBtn).toBeVisible();
+    await expect(tool(page, /^Select \(/)).toHaveClass(/bg-copper/);
   });
 
   test('undo and redo buttons are present', async ({ page }) => {
-    const undoGroup = page.locator('button').filter({ has: page.locator('.lucide-undo-2') });
-    const redoGroup = page.locator('button').filter({ has: page.locator('.lucide-redo-2') });
-    await expect(undoGroup).toBeVisible();
-    await expect(redoGroup).toBeVisible();
+    await expect(tool(page, /^Undo/)).toBeVisible();
+    await expect(tool(page, /^Redo/)).toBeVisible();
   });
 
   test('zoom controls are present', async ({ page }) => {
-    const zoomIn = page.locator('button').filter({ has: page.locator('.lucide-zoom-in') });
-    const zoomOut = page.locator('button').filter({ has: page.locator('.lucide-zoom-out') });
-    await expect(zoomIn).toBeVisible();
-    await expect(zoomOut).toBeVisible();
+    await expect(tool(page, /^Zoom In/)).toBeVisible();
+    await expect(tool(page, /^Zoom Out/)).toBeVisible();
   });
 
   test('clicking component tool changes active tool', async ({ page }) => {
-    await page.locator('button').filter({ hasText: 'Component' }).click();
-    const componentBtn = page.locator('button').filter({ hasText: 'Component' });
-    await expect(componentBtn).toBeVisible();
+    await tool(page, /^Component \(/).click();
+    await expect(tool(page, /^Component \(/)).toHaveClass(/bg-copper/);
   });
 
   test('status bar shows zoom percentage', async ({ page }) => {
-    await expect(page.locator('text=Zoom:')).toBeVisible();
+    await expect(page.getByText(/^Zoom: \d+%$/)).toBeVisible();
   });
 });
