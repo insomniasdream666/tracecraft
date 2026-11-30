@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import toast from "react-hot-toast";
 import { Library, Box, Layers, Sparkles, PanelRightClose, PanelRightOpen, Activity, FoldVertical, Zap, GitBranch, Braces, Shield, FlaskConical } from "lucide-react";
 import { useUIStore } from "../../stores/uiStore";
 import { usePCBStore } from "../../stores/pcbStore";
@@ -76,9 +77,15 @@ export function Sidebar() {
             },
           },
           {
-            label: "Net", value: trace.net_id != null ? String(trace.net_id) : "", type: "text" as const,
+            label: "Net", value: trace.net_id != null ? String(trace.net_id) : "", type: "select" as const,
+            options: [{ label: "(none)", value: "" }, ...board.netlist.nets.map((n) => ({
+              label: n.name,
+              value: String(n.id),
+            }))],
             onChange: (v: string | number | boolean) => {
-              invoke("set_trace_net", { id: traceId, netId: v ? Number(v) : null });
+              invoke("set_trace_net", { id: traceId, netId: v === "" ? null : Number(v) })
+                .then(() => usePCBStore.getState().loadBoard())
+                .catch((e) => toast.error(`Could not set net: ${e}`));
             },
           },
         ],

@@ -13,6 +13,8 @@ interface PCBState {
   board: PcbBoard | null;
   selectedIds: Set<string>;
   activeLayer: number;
+  /** Net given to new manual traces; null leaves them unassigned. */
+  activeNetId: number | null;
   visibleLayers: Set<number>;
   loading: boolean;
   error: string | null;
@@ -35,6 +37,7 @@ interface PCBState {
   select: (id: string, add?: boolean) => void;
   clearSelection: () => void;
   setActiveLayer: (layer: number) => void;
+  setActiveNetId: (netId: number | null) => void;
   toggleLayer: (layer: number) => void;
   undo: () => Promise<void>;
   redo: () => Promise<void>;
@@ -44,6 +47,7 @@ export const usePCBStore = create<PCBState>((set, get) => ({
   board: null,
   selectedIds: new Set(),
   activeLayer: 1,
+  activeNetId: null,
   visibleLayers: new Set([1, 2, 10, 11, 20, 21]),
   loading: false,
   error: null,
@@ -99,7 +103,7 @@ export const usePCBStore = create<PCBState>((set, get) => ({
 
   routeTrace: async (points: { x: number; y: number }[], layer: number, width: number) => {
     try {
-      await invoke("route_trace", { netId: null, layer, width, points });
+      await invoke("route_trace", { netId: get().activeNetId, layer, width, points });
       await get().loadBoard();
     } catch (e) {
       set({ error: String(e) });
@@ -181,6 +185,7 @@ export const usePCBStore = create<PCBState>((set, get) => ({
   clearSelection: () => set({ selectedIds: new Set() }),
 
   setActiveLayer: (layer) => set({ activeLayer: layer }),
+  setActiveNetId: (netId) => set({ activeNetId: netId }),
   toggleLayer: (layer) => {
     const visible = new Set(get().visibleLayers);
     if (visible.has(layer)) visible.delete(layer);

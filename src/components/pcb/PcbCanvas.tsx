@@ -9,6 +9,7 @@ import { ZoneRenderer } from "./ZoneRenderer";
 import { DRCOverlay } from "./DRCOverlay";
 import { FootprintRenderer } from "./FootprintRenderer";
 import { TraceRenderer } from "./TraceRenderer";
+import { RouteNetPicker } from "./RouteNetPicker";
 
 function isInViewport(
   point: Point,
@@ -450,6 +451,7 @@ export const PcbCanvas = React.memo(function PcbCanvas() {
             {drcViolations.length} violation{drcViolations.length > 1 ? "s" : ""}
           </span>
         )}
+        {activeTool === "route" && <RouteNetPicker />}
       </div>
       {error && (
         <div className="absolute top-10 left-2 z-20 px-2 py-1 text-xs bg-red-900/80 text-red-200 rounded border border-red-700">

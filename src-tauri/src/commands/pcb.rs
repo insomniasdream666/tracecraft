@@ -549,10 +549,7 @@ pub fn route_trace(
 ) -> Result<TraceId, String> {
     let mut board = state.board.write();
 
-    if width < board.design_rules.min_trace_width {
-        return Err(format!("Trace width {:.3}mm is below minimum {:.3}mm",
-            width, board.design_rules.min_trace_width));
-    }
+    check_trace_width(&board, width)?;
 
     // Use the push-and-shove engine to resolve conflicts with existing traces
     let adjusted_points = crate::engine::shove::resolve_conflicts(
@@ -569,6 +566,55 @@ pub fn route_trace(
     };
     let id = TraceId(board.traces.insert(trace));
     Ok(id)
+}
+
+/// A net id must be one of the netlist's nets; `None` means no net.
+pub fn check_net_exists(board: &PcbBoard, net_id: Option<NetId>) -> Result<(), String> {
+    match net_id {
+        Some(net) if !board.netlist.nets.iter().any(|n| n.id == net) => {
+            Err(format!("Net {} is not in the netlist", net.0))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Trace widths below the design-rule minimum are refused.
+pub fn check_trace_width(board: &PcbBoard, width: f64) -> Result<(), String> {
+    if width < board.design_rules.min_trace_width {
+        return Err(format!("Trace width {:.3}mm is below minimum {:.3}mm",
+            width, board.design_rules.min_trace_width));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_trace_net(
+    state: State<AppState>,
+    id: usize,
+    net_id: Option<NetId>,
+) -> Result<(), String> {
+    let mut board = state.board.write();
+    check_net_exists(&board, net_id)?;
+    let trace = board.traces.get_mut(id).ok_or("Trace not found")?;
+    trace.net_id = net_id;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_trace_width(state: State<AppState>, id: usize, width: f64) -> Result<(), String> {
+    let mut board = state.board.write();
+    check_trace_width(&board, width)?;
+    let trace = board.traces.get_mut(id).ok_or("Trace not found")?;
+    trace.width = width;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_trace_layer(state: State<AppState>, id: usize, layer: LayerId) -> Result<(), String> {
+    let mut board = state.board.write();
+    let trace = board.traces.get_mut(id).ok_or("Trace not found")?;
+    trace.layer = layer;
+    Ok(())
 }
 
 #[tauri::command]
@@ -1080,4 +1126,36 @@ pub async fn export_step(state: State<'_, AppState>, path: String) -> Result<(),
 
     let step = crate::io::step::generate_step(&board, &components)?;
     std::fs::write(&path, step).map_err(|e| format!("Failed to write STEP file: {}", e))
+}
+
+#[cfg(test)]
+mod trace_edit_tests {
+    use super::*;
+    use crate::model::netlist::{Net, Netlist};
+
+    fn board_with_net(id: usize) -> PcbBoard {
+        let mut board = PcbBoard::default();
+        board.netlist = Netlist { nets: vec![Net { id: NetId(id), name: "N".into(), connections: vec![] }] };
+        board
+    }
+
+    #[test]
+    fn net_must_exist_in_netlist() {
+        let board = board_with_net(3);
+        assert!(check_net_exists(&board, Some(NetId(3))).is_ok());
+        assert!(check_net_exists(&board, Some(NetId(9))).is_err());
+    }
+
+    #[test]
+    fn no_net_is_always_allowed() {
+        assert!(check_net_exists(&PcbBoard::default(), None).is_ok());
+    }
+
+    #[test]
+    fn width_below_minimum_is_refused() {
+        let board = PcbBoard::default();
+        let min = board.design_rules.min_trace_width;
+        assert!(check_trace_width(&board, min / 2.0).is_err());
+        assert!(check_trace_width(&board, min).is_ok());
+    }
 }
